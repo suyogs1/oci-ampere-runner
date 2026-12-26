@@ -2,11 +2,9 @@ name: Claim OCI Ampere Mumbai
 
 on:
   schedule:
-    # Runs every 15 minutes (safe spacing to avoid GitHub cron drops)
     - cron: '*/15 * * * *'
-  workflow_dispatch: # Allows you to trigger it manually anytime
+  workflow_dispatch:
 
-# Prevents overlapping jobs if GitHub delays a scheduled run
 concurrency:
   group: oci-ampere-claim
   cancel-in-progress: false
@@ -28,8 +26,6 @@ jobs:
           printf "%s\n" "$OCI_KEY_PEM" > ~/.oci/oci_api_key.pem
           printf "%s\n" "$OCI_SSH_PUB" > ~/.ssh/oci_ampere.pub
           chmod 600 ~/.oci/config ~/.oci/oci_api_key.pem
-
-          # Point key_file to the GitHub runner's home directory
           sed -i "s|^key_file=.*|key_file=$HOME/.oci/oci_api_key.pem|g" ~/.oci/config
 
       - name: Install OCI CLI
@@ -37,7 +33,7 @@ jobs:
           pipx install oci-cli
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
-      - name: Attempt Ampere Launch Loop (12 Mins)
+      - name: Attempt Ampere Launch Loop (4 Clean Tries)
         run: |
           AD="KuXF:AP-MUMBAI-1-AD-1"
           SUBNET_ID="ocid1.subnet.oc1.ap-mumbai-1.aaaaaaaabekezwbabenj2mq3fjqw6zx2ws5ud5hf3uleyuhd72k4hqvaxk2a"
@@ -56,9 +52,9 @@ jobs:
             exit 0
           fi
 
-          # Run 12 attempts (1 per minute) per job
-          for i in {1..12}; do
-            echo "[Attempt $i/12 - $(date -u)] Trying to launch Ampere A1 in Mumbai..."
+          # 4 attempts (~2m45s each = ~11 mins total, safely under 14-min limit)
+          for i in {1..4}; do
+            echo "[Attempt $i/4 - $(date -u)] Trying to launch Ampere A1 in Mumbai..."
             
             OUTPUT=$(oci compute instance launch \
               --availability-domain "$AD" \
@@ -76,13 +72,12 @@ jobs:
                 exit 0
               }
 
-            # Check if we hit rate limiting vs normal out-of-capacity
             if echo "$OUTPUT" | grep -q "TooManyRequests"; then
               echo "Rate limited (429). Sleeping 90s to cool down..."
               sleep 90
             elif echo "$OUTPUT" | grep -q "Out of host capacity"; then
-              echo "Out of host capacity. Waiting 60s..."
-              sleep 60
+              echo "Out of host capacity. Waiting 75s..."
+              sleep 75
             else
               echo "Unexpected error:"
               echo "$OUTPUT"
@@ -90,4 +85,4 @@ jobs:
             fi
           done
 
-          echo "Finished 12-minute cycle without capacity. Next cron run will take over."
+          echo "Finished 4-attempt cycle without capacity. Next cron run will take over."
